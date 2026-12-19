@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Récupérer les prix sur poe.ninja
         run: python3 scripts/fetch_prices.py prices.json
