@@ -1,0 +1,44 @@
+# PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
+# Toutes les heures : base d'objets RePoE (poe2_items.json, version.json, renamed_items.json), publiée
+# seulement si RePoE a publié une nouvelle version. Lue par PoE2LootFilterEditor.
+# Tâche séparée de celle des prix (update-prices.yml) : chacune se modifie et échoue sans toucher à l'autre.
+# Lancement manuel possible : onglet Actions → « Update items » → Run workflow.
+name: Update items
+
+on:
+  schedule:
+    # Décalé de 30 minutes par rapport à la tâche des prix, pour que les deux ne publient pas en même temps.
+    - cron: "47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: items
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Base d'objets RePoE
+        run: python3 scripts/build_items.py
+
+      - name: Publier si la base a changé
+        run: |
+          git add poe2_items.json version.json renamed_items.json
+          if git diff --cached --quiet; then
+            echo "Base inchangée, rien à publier."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Base d'objets $(python3 -c 'import json;print(json.load(open("version.json"))["version"])')"
+          # Récupère une éventuelle publication des prix faite entre-temps avant d'envoyer.
+          git pull --rebase
+          git push
