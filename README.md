@@ -1,15 +1,25 @@
 # PoE2LootFilterEditor — données
- 
-Prix Path of Exile 2 utilisés par [PoE2LootFilterEditor](https://www.darkmcode.com) pour son filtre de base.
- 
-- `prices.json` : prix récupérés sur [poe.ninja](https://poe.ninja) toutes les heures et convertis en Divine Orb.
-  Le fichier n'est mis à jour que lorsque les prix changent.
-- `scripts/fetch_prices.py` : script de récupération.
-- `.github/workflows/update-prices.yml` : tâche GitHub planifiée qui lance le script et publie le fichier.
- 
-Le logiciel télécharge `prices.json` depuis ce dépôt : il n'interroge jamais poe.ninja directement, et
-poe.ninja ne reçoit qu'une série de requêtes par heure, quel que soit le nombre d'utilisateurs.
- 
-Données de prix : poe.ninja. Logiciel non officiel, non affilié à Grinding Gear Games.
- 
+
+Données utilisées par [PoE2LootFilterEditor](https://www.darkmcode.com). Le logiciel les télécharge depuis ce
+dépôt : il n'interroge jamais poe.ninja ni RePoE directement.
+
+| Fichier | Contenu | Source |
+|---|---|---|
+| `prices.json` | Prix des objets fixes et des uniques, en Divine Orb, pour le filtre de base. | [poe.ninja](https://poe.ninja) |
+| `poe2_items.json` | Base d'objets : classes, types de base, niveaux, tailles, stats. | [RePoE](https://repoe-fork.github.io/poe2/) |
+| `version.json` | Version et format de la base d'objets, lus par le logiciel pour savoir s'il doit la télécharger. | — |
+| `renamed_items.json` | Objets renommés par les mises à jour du jeu : `{ancien nom: nouveau nom}`. Jamais vidée. | Comparaison des versions de la base |
+
+- `scripts/fetch_prices.py` : récupération des prix.
+- `scripts/build_items.py` : conversion de RePoE et détection des objets renommés.
+- `.github/workflows/update-prices.yml` : tâche GitHub des prix, toutes les heures. poe.ninja ne reçoit qu'une
+  série de requêtes par heure, quel que soit le nombre d'utilisateurs.
+- `.github/workflows/update-items.yml` : tâche GitHub de la base d'objets, toutes les heures. RePoE n'est
+  téléchargé que lorsque sa version change.
+
+Si poe.ninja ou RePoE changent de format, seuls les scripts sont à corriger : tous les utilisateurs en profitent
+sans nouvelle version du logiciel.
+
+Logiciel non officiel, non affilié à Grinding Gear Games.
+
 © DarkMCode — www.darkmcode.com
