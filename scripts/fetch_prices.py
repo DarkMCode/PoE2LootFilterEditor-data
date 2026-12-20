@@ -3,9 +3,10 @@
 """Récupère les prix PoE2 sur poe.ninja et écrit prices.json et l'historique des prix, lus par
 PoE2LootFilterEditor.
 
-Lancé toutes les 15 minutes par la tâche GitHub .github/workflows/update-prices.yml, parce que GitHub
-retarde ou abandonne souvent les tâches planifiées. Les prix ne sont demandés à poe.ninja qu'une fois par
-heure : si l'historique horaire a déjà le point de l'heure en cours, le script s'arrête sans aucune requête.
+Lancé toutes les heures par la tâche GitHub .github/workflows/update-prices.yml, qui se relance elle-même
+une heure après le début de chaque lancement. Les prix ne sont demandés à poe.ninja qu'une fois par heure :
+si l'historique horaire a déjà le point de l'heure en cours (lancement manuel en plus, par exemple), le
+script s'arrête sans aucune requête.
 poe.ninja ne reçoit ainsi qu'une série de requêtes par heure, quel que soit le nombre d'utilisateurs.
 
 Format de prices.json (identique à celui que le logiciel enregistre dans user://prices.json) :
