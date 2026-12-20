@@ -2,7 +2,8 @@
 name: Update poe.ninja prices
 
 # Prix poe.ninja (prices.json) et historique des prix de la ligue en cours (history.json : un point par jour ;
-# history_24h.json : un point par heure sur 24 heures), publiés seulement s'ils ont changé.
+# history_24h.json : un point par heure sur 24 heures) et icônes des monnaies de prix (icons/), publiés
+# seulement s'ils ont changé.
 # Lus par PoE2LootFilterEditor.
 #
 # Toujours un seul lancement à la fois, qui se relance lui-même toutes les heures :
@@ -52,8 +53,8 @@ jobs:
 
       - name: Publier ce qui a changé
         run: |
-          for f in prices.json history.json history_24h.json; do
-            if [ -f "$f" ]; then git add "$f"; fi
+          for f in prices.json history.json history_24h.json icons; do
+            if [ -e "$f" ]; then git add "$f"; fi
           done
           if git diff --cached --quiet; then
             echo "Rien n'a changé, rien à publier."
