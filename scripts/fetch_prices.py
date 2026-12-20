@@ -14,7 +14,8 @@ Format de prices.json (identique à celui que le logiciel enregistre dans user:/
    "items": {nom: valeur en Divine},
    "uniques": {base: valeur en Divine de l'unique le plus cher, hors corrompus},
    "unique_names": {base: [uniques]},
-   "unique_prices": {unique: valeur en Divine, hors corrompus},
+   "unique_prices": {"unique|base": valeur en Divine, hors corrompus} : un même unique peut exister sur
+                    plusieurs bases (Runeforged, Runemastered…), chaque version a son propre prix,
    "types": {nom d'objet ou d'unique: catégorie poe.ninja (Currency, Runes, UniqueWeapons…)},
    "previous": {"league", "items", "uniques", "unique_names", "unique_prices", "types"} : derniers prix de la
                ligue précédente, figés au changement de ligue. Le logiciel s'en sert pour un objet qui n'a pas
@@ -24,7 +25,7 @@ Historique, dans le même dossier que prices.json (ligue en cours seulement) :
   history.json : un point par jour (UTC), ajouté au premier passage de la journée, depuis le début de la ligue ;
   history_24h.json : un point par heure sur les dernières 24 heures.
   Format : {"format": 1, "league": nom de la ligue, "times": [temps Unix des points],
-            "items": {nom: [valeur en Divine ou null, un par point]}, "uniques": {unique: [...]}}
+            "items": {nom: [valeur en Divine ou null, un par point]}, "uniques": {"unique|base": [...]}}
 Quand poe.ninja passe à une nouvelle ligue, les deux historiques repartent de zéro, et prices.json passe à la
 nouvelle ligue même s'il y a encore très peu de prix (voir MIN_ITEMS).
 
@@ -58,7 +59,8 @@ PAUSE = 1.0
 # de ligue, un seul objet suffit ; ensuite, tant que la ligue a peu de prix, il en faut au moins la moitié du
 # nombre déjà publié (protection contre une réponse cassée de poe.ninja).
 MIN_ITEMS = 50
-HISTORY_FORMAT = 1
+# Format 2 : uniques rangés par version « unique|base » (format 1 : par nom seul, remis à zéro).
+HISTORY_FORMAT = 2
 HISTORY_DAILY = "history.json"
 HISTORY_HOURLY = "history_24h.json"
 DAY = 86400
@@ -112,8 +114,9 @@ def read_exchange(data: dict, raw_items: dict, state: dict, types: dict, categor
             raw_items[name] = 1.0
 
 
-def read_uniques(data: dict, raw_uniques: dict, unique_names: dict, by_name: dict, types: dict, category: str) -> None:
-    """Uniques : une base garde le prix de son unique le plus cher (hors corrompus)."""
+def read_uniques(data: dict, raw_uniques: dict, unique_names: dict, by_version: dict, types: dict, category: str) -> None:
+    """Uniques : chaque version « unique|base » a son prix ; une base garde le prix de son unique le plus cher
+    (hors corrompus), puisqu'un filtre ne voit que la base."""
     for line in data.get("lines", []):
         if not isinstance(line, dict) or line.get("corrupted", False):
             continue
@@ -127,7 +130,8 @@ def read_uniques(data: dict, raw_uniques: dict, unique_names: dict, by_name: dic
         if name and name not in names:
             names.append(name)
         if name:
-            by_name[name] = max(by_name.get(name, 0.0), value)
+            key = name + "|" + base
+            by_version[key] = max(by_version.get(key, 0.0), value)
             types.setdefault(name, category)
 
 
@@ -141,7 +145,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
     raw_items: dict = {}
     raw_uniques: dict = {}
     unique_names: dict = {}
-    by_name: dict = {}
+    by_version: dict = {}
     types: dict = {}
     state: dict = {}
     for t in EXCHANGE_TYPES:
@@ -153,7 +157,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
         time.sleep(PAUSE)
         data = get("stash/current/item/overview", {"league": league_id, "type": t})
         if isinstance(data, dict):
-            read_uniques(data, raw_uniques, unique_names, by_name, types, t)
+            read_uniques(data, raw_uniques, unique_names, by_version, types, t)
     divine = raw_items.get(DIVINE, 0.0)
     if divine <= 0.0:
         raise RuntimeError("prix de la Divine Orb introuvable")
@@ -168,7 +172,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
         "items": {k: v / divine for k, v in sorted(raw_items.items())},
         "uniques": {k: v / divine for k, v in sorted(raw_uniques.items())},
         "unique_names": {k: unique_names[k] for k in sorted(unique_names)},
-        "unique_prices": {k: v / divine for k, v in sorted(by_name.items())},
+        "unique_prices": {k: v / divine for k, v in sorted(by_version.items())},
         "types": {k: types[k] for k in sorted(types)},
     }
 
@@ -202,6 +206,10 @@ def add_point(history, data: dict, when: int, replace_same: int, keep: int):
     """Ajoute à l'historique le point des prix « data » au temps « when ».
     replace_same : un point existant dans la même tranche (jour ou heure) est remplacé (0 = jamais, le point
     existant est gardé). keep : âge maximal des points gardés en secondes (0 = tous)."""
+    if isinstance(history, dict) and history.get("league") == data["league"] and int(history.get("format", 0)) == 1:
+        # Ancien format : uniques rangés par nom seul ; leur historique repart de zéro, celui des objets est gardé.
+        history["format"] = HISTORY_FORMAT
+        history["uniques"] = {}
     if not isinstance(history, dict) or history.get("league") != data["league"] \
             or int(history.get("format", 0)) != HISTORY_FORMAT:
         history = {"format": HISTORY_FORMAT, "league": data["league"], "times": [], "items": {}, "uniques": {}}
@@ -244,9 +252,14 @@ def update_history(folder: str, data: dict) -> None:
     daily = read_json(daily_path)
     day = now - now % DAY
     fresh = not isinstance(daily, dict) or daily.get("league") != data["league"] \
-        or int(daily.get("format", 0)) != HISTORY_FORMAT
+        or int(daily.get("format", 0)) not in (1, HISTORY_FORMAT)
     if fresh or not daily.get("times") or daily["times"][-1] < day:
         write_json(daily_path, add_point(daily, data, day, 0, 0))
+    elif int(daily.get("format", 0)) == 1:
+        # Ancien format, même jour : uniques remis à zéro (rangés par version au prochain point).
+        daily["format"] = HISTORY_FORMAT
+        daily["uniques"] = {}
+        write_json(daily_path, daily)
         print(f"Historique quotidien : point du {time.strftime('%Y-%m-%d', time.gmtime(day))} ajouté.")
     hourly_path = os.path.join(folder, HISTORY_HOURLY)
     hourly = add_point(read_json(hourly_path), data, now, HOUR, DAY)
