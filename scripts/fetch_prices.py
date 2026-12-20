@@ -3,8 +3,10 @@
 """Récupère les prix PoE2 sur poe.ninja et écrit prices.json et l'historique des prix, lus par
 PoE2LootFilterEditor.
 
-Lancé toutes les heures par la tâche GitHub .github/workflows/update-prices.yml : une seule série de
-requêtes vers poe.ninja, quel que soit le nombre d'utilisateurs du logiciel.
+Lancé toutes les 15 minutes par la tâche GitHub .github/workflows/update-prices.yml, parce que GitHub
+retarde ou abandonne souvent les tâches planifiées. Les prix ne sont demandés à poe.ninja qu'une fois par
+heure : si l'historique horaire a déjà le point de l'heure en cours, le script s'arrête sans aucune requête.
+poe.ninja ne reçoit ainsi qu'une série de requêtes par heure, quel que soit le nombre d'utilisateurs.
 
 Format de prices.json (identique à celui que le logiciel enregistre dans user://prices.json) :
   {"format": 2, "fetched": temps Unix, "league": nom de la ligue,
@@ -12,7 +14,10 @@ Format de prices.json (identique à celui que le logiciel enregistre dans user:/
    "uniques": {base: valeur en Divine de l'unique le plus cher, hors corrompus},
    "unique_names": {base: [uniques]},
    "unique_prices": {unique: valeur en Divine, hors corrompus},
-   "types": {nom d'objet ou d'unique: catégorie poe.ninja (Currency, Runes, UniqueWeapons…)}}
+   "types": {nom d'objet ou d'unique: catégorie poe.ninja (Currency, Runes, UniqueWeapons…)},
+   "previous": {"league", "items", "uniques", "unique_names", "unique_prices", "types"} : derniers prix de la
+               ligue précédente, figés au changement de ligue. Le logiciel s'en sert pour un objet qui n'a pas
+               encore de prix dans la nouvelle ligue.}
 
 Historique, dans le même dossier que prices.json (ligue en cours seulement) :
   history.json : un point par jour (UTC), ajouté au premier passage de la journée, depuis le début de la ligue ;
@@ -169,7 +174,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
 
 def same_prices(a: dict, b: dict) -> bool:
     """Vrai si deux jeux de prix sont identiques (la date de récupération n'est pas comparée)."""
-    keys = ("format", "league", "items", "uniques", "unique_names", "unique_prices", "types")
+    keys = ("format", "league", "items", "uniques", "unique_names", "unique_prices", "types", "previous")
     return all(a.get(k) == b.get(k) for k in keys)
 
 
@@ -247,8 +252,20 @@ def update_history(folder: str, data: dict) -> None:
     write_json(hourly_path, hourly)
 
 
+def fetched_this_hour(folder: str) -> bool:
+    """Vrai si les prix ont déjà été récupérés pendant l'heure en cours (point de l'historique horaire)."""
+    hourly = read_json(os.path.join(folder, HISTORY_HOURLY))
+    if not isinstance(hourly, dict) or not hourly.get("times"):
+        return False
+    now = int(time.time())
+    return int(hourly["times"][-1]) == now - now % HOUR
+
+
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else "prices.json"
+    if fetched_this_hour(os.path.dirname(os.path.abspath(path))):
+        print("Prix déjà récupérés cette heure-ci : aucune requête envoyée à poe.ninja.")
+        return 0
     previous = read_json(path)
     previous_league = str(previous.get("league", "")) if isinstance(previous, dict) else ""
     previous_count = len(previous.get("items", {})) if isinstance(previous, dict) else 0
@@ -258,7 +275,12 @@ def main() -> int:
         print(f"Échec de la récupération des prix : {e}", file=sys.stderr)
         return 1
     if previous_league and data["league"] != previous_league:
-        print(f"Nouvelle ligue : {data['league']} (historique remis à zéro).")
+        # Derniers prix de l'ancienne ligue, figés : prix de secours pour les objets pas encore cotés.
+        data["previous"] = {k: previous.get(k, {}) for k in ("items", "uniques", "unique_names", "unique_prices", "types")}
+        data["previous"]["league"] = previous_league
+        print(f"Nouvelle ligue : {data['league']} (historique remis à zéro, prix de {previous_league} gardés en secours).")
+    elif isinstance(previous, dict) and isinstance(previous.get("previous"), dict):
+        data["previous"] = previous["previous"]
     update_history(os.path.dirname(os.path.abspath(path)), data)
     if isinstance(previous, dict) and same_prices(previous, data):
         print("Prix inchangés : prices.json non modifié.")
