@@ -1,5 +1,6 @@
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
-# Toutes les heures : prix poe.ninja (prices.json) et historique des prix de la ligue en cours
+# Toutes les 15 minutes (GitHub retarde ou abandonne souvent les tâches planifiées), mais poe.ninja n'est
+# interrogé qu'une fois par heure (voir scripts/fetch_prices.py) : prix poe.ninja (prices.json) et historique des prix de la ligue en cours
 # (history.json : un point par jour ; history_24h.json : un point par heure sur 24 heures), publiés
 # seulement s'ils ont changé. Lus par PoE2LootFilterEditor.
 # Lancement manuel possible : onglet Actions → « Update poe.ninja prices » → Run workflow.
@@ -7,7 +8,8 @@ name: Update poe.ninja prices
 
 on:
   schedule:
-    - cron: "17 * * * *"
+    # Minutes 2, 17, 32 et 47 : jamais au début de l'heure, où GitHub est le plus chargé.
+    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
 
 permissions:
