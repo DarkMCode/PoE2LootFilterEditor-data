@@ -16,6 +16,7 @@ Format de prices.json (identique à celui que le logiciel enregistre dans user:/
    "unique_names": {base: [uniques]},
    "unique_prices": {"unique|base": valeur en Divine, hors corrompus} : un même unique peut exister sur
                     plusieurs bases (Runeforged, Runemastered…), chaque version a son propre prix,
+   "content": version du contenu (CONTENT),
    "types": {nom d'objet ou d'unique: catégorie poe.ninja (Currency, Runes, UniqueWeapons…)},
    "previous": {"league", "items", "uniques", "unique_names", "unique_prices", "types"} : derniers prix de la
                ligue précédente, figés au changement de ligue. Le logiciel s'en sert pour un objet qui n'a pas
@@ -45,6 +46,9 @@ import urllib.request
 API = "https://poe.ninja/poe2/api/economy/"
 USER_AGENT = "PoE2LootFilterEditor-data/1.0 (+https://www.darkmcode.com; contact@darkmcode.com)"
 FORMAT = 2
+# Version du contenu de prices.json (2 : uniques par version « unique|base », catégories). Un fichier publié
+# d'une version plus ancienne est refait tout de suite, même si les prix ont déjà été récupérés dans l'heure.
+CONTENT = 2
 DIVINE = "Divine Orb"
 # Catégories d'objets fixes (prix par échange de monnaie).
 EXCHANGE_TYPES = ["Currency", "Fragments", "Abyss", "UncutGems", "LineageSupportGems", "Essences",
@@ -167,6 +171,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
         raise RuntimeError(f"réponse incomplète : {len(raw_items)} objets seulement")
     return {
         "format": FORMAT,
+        "content": CONTENT,
         "fetched": int(time.time()),
         "league": league_name,
         "items": {k: v / divine for k, v in sorted(raw_items.items())},
@@ -179,7 +184,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
 
 def same_prices(a: dict, b: dict) -> bool:
     """Vrai si deux jeux de prix sont identiques (la date de récupération n'est pas comparée)."""
-    keys = ("format", "league", "items", "uniques", "unique_names", "unique_prices", "types", "previous")
+    keys = ("format", "content", "league", "items", "uniques", "unique_names", "unique_prices", "types", "previous")
     return all(a.get(k) == b.get(k) for k in keys)
 
 
@@ -277,7 +282,9 @@ def fetched_this_hour(folder: str) -> bool:
 
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else "prices.json"
-    if fetched_this_hour(os.path.dirname(os.path.abspath(path))):
+    old = read_json(path)
+    up_to_date = isinstance(old, dict) and int(old.get("content", 0)) >= CONTENT
+    if up_to_date and fetched_this_hour(os.path.dirname(os.path.abspath(path))):
         print("Prix déjà récupérés cette heure-ci : aucune requête envoyée à poe.ninja.")
         return 0
     previous = read_json(path)
