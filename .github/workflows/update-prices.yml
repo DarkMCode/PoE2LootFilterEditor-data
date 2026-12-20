@@ -1,5 +1,7 @@
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
-# Récupère les prix poe.ninja toutes les heures et publie prices.json, lu par PoE2LootFilterEditor.
+# Toutes les heures : prix poe.ninja (prices.json) et historique des prix de la ligue en cours
+# (history.json : un point par jour ; history_24h.json : un point par heure sur 24 heures), publiés
+# seulement s'ils ont changé. Lus par PoE2LootFilterEditor.
 # Lancement manuel possible : onglet Actions → « Update poe.ninja prices » → Run workflow.
 name: Update poe.ninja prices
 
@@ -23,17 +25,21 @@ jobs:
       - name: Récupérer le dépôt
         uses: actions/checkout@v5
 
-      - name: Récupérer les prix sur poe.ninja
+      - name: Prix poe.ninja et historique
         run: python3 scripts/fetch_prices.py prices.json
 
-      - name: Publier les prix s'ils ont changé
+      - name: Publier ce qui a changé
         run: |
-          git add prices.json
+          for f in prices.json history.json history_24h.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
           if git diff --cached --quiet; then
-            echo "Prix inchangés, rien à publier."
+            echo "Rien n'a changé, rien à publier."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Prix poe.ninja $(date -u '+%Y-%m-%d %H:%M') UTC"
+          git commit -m "Prix $(date -u '+%Y-%m-%d %H:%M') UTC"
+          # Récupère une éventuelle publication de la base d'objets faite entre-temps avant d'envoyer.
+          git pull --rebase
           git push
