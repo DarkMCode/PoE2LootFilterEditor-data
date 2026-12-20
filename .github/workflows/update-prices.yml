@@ -1,26 +1,46 @@
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
-# Toutes les 15 minutes (GitHub retarde ou abandonne souvent les tâches planifiées), mais poe.ninja n'est
-# interrogé qu'une fois par heure (voir scripts/fetch_prices.py) : prix poe.ninja (prices.json) et historique des prix de la ligue en cours
-# (history.json : un point par jour ; history_24h.json : un point par heure sur 24 heures), publiés
-# seulement s'ils ont changé. Lus par PoE2LootFilterEditor.
-# Lancement manuel possible : onglet Actions → « Update poe.ninja prices » → Run workflow.
 name: Update poe.ninja prices
 
+# Prix poe.ninja (prices.json) et historique des prix de la ligue en cours (history.json : un point par jour ;
+# history_24h.json : un point par heure sur 24 heures), publiés seulement s'ils ont changé.
+# Lus par PoE2LootFilterEditor.
+#
+# Toujours un seul lancement à la fois, qui se relance lui-même toutes les heures :
+# - « prix » récupère les prix et publie ce qui a changé ;
+# - « suivant » attend jusqu'à 1 heure après le début du lancement, puis crée le lancement suivant ;
+# - un nouveau lancement (manuel) annule celui qui attendait ; celui qui travaille n'est jamais coupé.
+# Pour démarrer (ou redémarrer après une annulation) : onglet Actions → « Update poe.ninja prices » →
+# Run workflow.
 on:
-  schedule:
-    # Minutes 2, 17, 32 et 47 : jamais au début de l'heure, où GitHub est le plus chargé.
-    - cron: "2,17,32,47 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
-
-concurrency:
-  group: prices
-  cancel-in-progress: false
+  actions: write
 
 jobs:
-  update:
+  prise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Annulation des lancements qui attendaient
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for id in $(gh run list --workflow update-prices.yml --limit 30 --json databaseId,status \
+              --jq ".[] | select(.databaseId != ${{ github.run_id }}) | select(.status != \"completed\") | .databaseId"); do
+            travail=$(gh run view "$id" --json jobs --jq '[.jobs[] | select(.name == "prix" and .status == "in_progress")] | length')
+            # Celui qui travaille n'est jamais coupé.
+            if [ "$travail" -eq 0 ]; then gh run cancel "$id" || true; fi
+          done
+
+  prix:
+    needs: prise
+    # Jamais deux récupérations en même temps.
+    concurrency:
+      group: prices
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,6 +62,26 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Prix $(date -u '+%Y-%m-%d %H:%M') UTC"
-          # Récupère une éventuelle publication de la base d'objets faite entre-temps avant d'envoyer.
+          # Le dépôt a pu changer pendant le lancement (base d'objets) : on récupère d'abord.
           git pull --rebase
           git push
+
+  suivant:
+    needs: prix
+    # Même si la récupération a échoué (poe.ninja indisponible…), la chaîne continue ; seule une annulation
+    # l'arrête.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Lancement suivant (1 h après le début de celui-ci)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          debut=$(gh run view ${{ github.run_id }} --json startedAt --jq '.startedAt | fromdate')
+          attente=$(( debut + 3600 - $(date +%s) ))
+          if [ "$attente" -gt 0 ]; then sleep "$attente"; fi
+          gh workflow run update-prices.yml --ref "${{ github.ref_name }}"
+
+# PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
