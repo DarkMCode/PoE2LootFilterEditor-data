@@ -28,6 +28,10 @@ Historique, dans le même dossier que prices.json (ligue en cours seulement) :
 Quand poe.ninja passe à une nouvelle ligue, les deux historiques repartent de zéro, et prices.json passe à la
 nouvelle ligue même s'il y a encore très peu de prix (voir MIN_ITEMS).
 
+Icônes des monnaies de prix (Divine, Exalted, Chaos), affichées par le logiciel à côté des prix :
+  icons/<unité>.webp, copiées depuis les images de poe.ninja (téléchargées seulement si l'image a changé ;
+  icons/icons.json garde l'adresse d'origine de chaque icône).
+
 prices.json n'est réécrit que si les prix ont changé, l'historique que s'il a changé. En cas d'échec, rien
 n'est écrit et le script s'arrête avec une erreur : les derniers fichiers publiés restent en place.
 
@@ -65,6 +69,9 @@ DAY = 86400
 HOUR = 3600
 # Chiffres significatifs gardés dans l'historique (fichier plus léger).
 DIGITS = 4
+# Monnaies de prix dont l'icône est publiée : {nom de l'objet : nom du fichier dans icons/}.
+UNIT_ICONS = {"Divine Orb": "divine", "Exalted Orb": "exalted", "Chaos Orb": "chaos"}
+ICONS_DIR = "icons"
 
 
 def get(path: str, params: dict | None = None):
@@ -80,12 +87,15 @@ def get(path: str, params: dict | None = None):
 
 
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
-def read_names(items, names: dict) -> None:
-    """Noms par identifiant, depuis une liste [{id, name}] ou un dictionnaire {id: {name}}."""
+def read_names(items, names: dict, images: dict | None = None) -> None:
+    """Noms par identifiant, depuis une liste [{id, name, image}] ou un dictionnaire {id: {name}} ;
+    images : {nom: adresse de l'image} des monnaies de UNIT_ICONS."""
     if isinstance(items, list):
         for it in items:
             if isinstance(it, dict):
                 names[str(it.get("id", ""))] = str(it.get("name", ""))
+                if images is not None and str(it.get("name", "")) in UNIT_ICONS and it.get("image"):
+                    images[str(it["name"])] = str(it["image"])
     elif isinstance(items, dict):
         for k, v in items.items():
             names[str(k)] = str(v.get("name", "")) if isinstance(v, dict) else str(v)
@@ -97,8 +107,9 @@ def read_exchange(data: dict, raw_items: dict, state: dict, types: dict, categor
     if not state.get("primary"):
         state["primary"] = str(core.get("primary", ""))
     names: dict = {}
-    read_names(core.get("items", []), names)
-    read_names(data.get("items", []), names)
+    images = state.setdefault("images", {})
+    read_names(core.get("items", []), names, images)
+    read_names(data.get("items", []), names, images)
     for line in data.get("lines", []):
         if not isinstance(line, dict):
             continue
@@ -170,6 +181,7 @@ def fetch(previous_league: str, previous_count: int) -> dict:
         "unique_names": {k: unique_names[k] for k in sorted(unique_names)},
         "unique_prices": {k: v / divine for k, v in sorted(by_name.items())},
         "types": {k: types[k] for k in sorted(types)},
+        "_images": dict(state.get("images", {})),
     }
 
 
@@ -237,6 +249,38 @@ def add_point(history, data: dict, when: int, replace_same: int, keep: int):
     return history
 
 
+def update_icons(folder: str, images: dict) -> None:
+    """Copie dans icons/ l'image de chaque monnaie de prix, si elle manque ou si son adresse a changé.
+    Un échec n'empêche pas la publication des prix (l'ancienne icône reste en place)."""
+    icons_dir = os.path.join(folder, ICONS_DIR)
+    os.makedirs(icons_dir, exist_ok=True)
+    meta_path = os.path.join(icons_dir, "icons.json")
+    meta = read_json(meta_path)
+    if not isinstance(meta, dict):
+        meta = {}
+    changed = False
+    for name, key in UNIT_ICONS.items():
+        url = images.get(name, "")
+        path = os.path.join(icons_dir, key + ".webp")
+        if not url or (meta.get(key) == url and os.path.exists(path)):
+            continue
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                body = resp.read()
+            if len(body) < 100:
+                raise RuntimeError("image vide")
+            with open(path, "wb") as f:
+                f.write(body)
+            meta[key] = url
+            changed = True
+            print(f"Icône {key} enregistrée.")
+        except Exception as e:  # noqa: BLE001
+            print(f"Icône {key} non récupérée : {e}", file=sys.stderr)
+    if changed:
+        write_json(meta_path, meta)
+
+
 def update_history(folder: str, data: dict) -> None:
     """Point du jour (s'il n'existe pas encore) et point de l'heure (remplacé dans la même heure)."""
     now = int(data["fetched"])
@@ -282,7 +326,9 @@ def main() -> int:
         print(f"Nouvelle ligue : {data['league']} (historique remis à zéro, prix de {previous_league} gardés en secours).")
     elif isinstance(previous, dict) and isinstance(previous.get("previous"), dict):
         data["previous"] = previous["previous"]
-    update_history(os.path.dirname(os.path.abspath(path)), data)
+    folder = os.path.dirname(os.path.abspath(path))
+    update_icons(folder, data.pop("_images", {}))
+    update_history(folder, data)
     if isinstance(previous, dict) and same_prices(previous, data):
         print("Prix inchangés : prices.json non modifié.")
         return 0
