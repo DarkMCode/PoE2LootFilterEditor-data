@@ -54,6 +54,11 @@ DIVINE = "Divine Orb"
 EXCHANGE_TYPES = ["Currency", "Fragments", "Abyss", "UncutGems", "LineageSupportGems", "Essences",
                   "SoulCores", "Idols", "Runes", "Ritual", "Expedition", "Delirium", "Breach", "Verisium",
                   "Forgemarks"]
+# Autres paquets de prix d'échange essayés à chaque passage : poe.ninja ne publie pas sa liste, donc un nom
+# inexistant ou vide est simplement ignoré, sans jamais faire échouer la récupération.
+EXTRA_EXCHANGE_TYPES = ["SkillGems", "SupportGems", "Gems", "Omens", "Catalysts", "Talismans", "Waystones",
+                        "Tablets", "Relics", "Charms", "Flasks", "Jewels", "DistilledEmotions", "Splinters",
+                        "Wombgifts", "Incubators", "Coins"]
 # Catégories d'uniques.
 UNIQUE_TYPES = ["UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFlasks", "UniqueCharms",
                 "UniqueJewels", "UniqueSanctumRelics", "UniqueTablets"]
@@ -156,6 +161,14 @@ def fetch(previous_league: str, previous_count: int) -> dict:
         time.sleep(PAUSE)
         data = get("exchange/current/overview", {"league": league_id, "type": t})
         if isinstance(data, dict):
+            read_exchange(data, raw_items, state, types, t)
+    for t in EXTRA_EXCHANGE_TYPES:
+        time.sleep(PAUSE)
+        try:
+            data = get("exchange/current/overview", {"league": league_id, "type": t})
+        except Exception:  # noqa: BLE001 — paquet inexistant : ignoré
+            continue
+        if isinstance(data, dict) and data.get("lines"):
             read_exchange(data, raw_items, state, types, t)
     for t in UNIQUE_TYPES:
         time.sleep(PAUSE)
