@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
-"""Récupère les prix PoE2 sur poe.ninja et écrit prices.json, lu par PoE2LootFilterEditor.
+"""Récupère les prix PoE2 sur poe.ninja et écrit prices.json et l'historique des prix, lus par
+PoE2LootFilterEditor.
 
 Lancé toutes les heures par la tâche GitHub .github/workflows/update-prices.yml : une seule série de
 requêtes vers poe.ninja, quel que soit le nombre d'utilisateurs du logiciel.
@@ -9,15 +10,26 @@ Format de prices.json (identique à celui que le logiciel enregistre dans user:/
   {"format": 2, "fetched": temps Unix, "league": nom de la ligue,
    "items": {nom: valeur en Divine},
    "uniques": {base: valeur en Divine de l'unique le plus cher, hors corrompus},
-   "unique_names": {base: [uniques]}}
+   "unique_names": {base: [uniques]},
+   "unique_prices": {unique: valeur en Divine, hors corrompus},
+   "types": {nom d'objet ou d'unique: catégorie poe.ninja (Currency, Runes, UniqueWeapons…)}}
 
-Le fichier n'est réécrit que si les prix ont changé. En cas d'échec, rien n'est écrit et le script
-s'arrête avec une erreur : le dernier prices.json publié reste en place.
+Historique, dans le même dossier que prices.json (ligue en cours seulement) :
+  history.json : un point par jour (UTC), ajouté au premier passage de la journée, depuis le début de la ligue ;
+  history_24h.json : un point par heure sur les dernières 24 heures.
+  Format : {"format": 1, "league": nom de la ligue, "times": [temps Unix des points],
+            "items": {nom: [valeur en Divine ou null, un par point]}, "uniques": {unique: [...]}}
+Quand poe.ninja passe à une nouvelle ligue, les deux historiques repartent de zéro, et prices.json passe à la
+nouvelle ligue même s'il y a encore très peu de prix (voir MIN_ITEMS).
+
+prices.json n'est réécrit que si les prix ont changé, l'historique que s'il a changé. En cas d'échec, rien
+n'est écrit et le script s'arrête avec une erreur : les derniers fichiers publiés restent en place.
 
 Utilisation : python3 scripts/fetch_prices.py prices.json
 """
 
 import json
+import os
 import sys
 import time
 import urllib.parse
@@ -36,8 +48,17 @@ UNIQUE_TYPES = ["UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFl
                 "UniqueJewels", "UniqueSanctumRelics", "UniqueTablets"]
 # Pause entre deux requêtes, par politesse envers poe.ninja.
 PAUSE = 1.0
-# En dessous de ce nombre d'objets fixes, la réponse est jugée incomplète et rien n'est publié.
+# En dessous de ce nombre d'objets fixes, la réponse est jugée incomplète et rien n'est publié. Au changement
+# de ligue, un seul objet suffit ; ensuite, tant que la ligue a peu de prix, il en faut au moins la moitié du
+# nombre déjà publié (protection contre une réponse cassée de poe.ninja).
 MIN_ITEMS = 50
+HISTORY_FORMAT = 1
+HISTORY_DAILY = "history.json"
+HISTORY_HOURLY = "history_24h.json"
+DAY = 86400
+HOUR = 3600
+# Chiffres significatifs gardés dans l'historique (fichier plus léger).
+DIGITS = 4
 
 
 def get(path: str, params: dict | None = None):
@@ -64,7 +85,7 @@ def read_names(items, names: dict) -> None:
             names[str(k)] = str(v.get("name", "")) if isinstance(v, dict) else str(v)
 
 
-def read_exchange(data: dict, raw_items: dict, state: dict) -> None:
+def read_exchange(data: dict, raw_items: dict, state: dict, types: dict, category: str) -> None:
     """Échange de monnaie : les lignes n'ont pas de nom ; il vient de « items » et de « core.items »."""
     core = data.get("core") if isinstance(data.get("core"), dict) else {}
     if not state.get("primary"):
@@ -80,11 +101,12 @@ def read_exchange(data: dict, raw_items: dict, state: dict) -> None:
         if not name:
             continue
         raw_items[name] = float(line.get("primaryValue", 0.0) or 0.0)
+        types.setdefault(name, category)
         if item_id == state["primary"]:
             raw_items[name] = 1.0
 
 
-def read_uniques(data: dict, raw_uniques: dict, unique_names: dict) -> None:
+def read_uniques(data: dict, raw_uniques: dict, unique_names: dict, by_name: dict, types: dict, category: str) -> None:
     """Uniques : une base garde le prix de son unique le plus cher (hors corrompus)."""
     for line in data.get("lines", []):
         if not isinstance(line, dict) or line.get("corrupted", False):
@@ -98,9 +120,12 @@ def read_uniques(data: dict, raw_uniques: dict, unique_names: dict) -> None:
         names = unique_names.setdefault(base, [])
         if name and name not in names:
             names.append(name)
+        if name:
+            by_name[name] = max(by_name.get(name, 0.0), value)
+            types.setdefault(name, category)
 
 
-def fetch() -> dict:
+def fetch(previous_league: str, previous_count: int) -> dict:
     """Ligue actuelle, puis chaque catégorie ; valeurs ramenées en Divine."""
     leagues = get("leagues")
     if not isinstance(leagues, list) or not leagues or not isinstance(leagues[0], dict):
@@ -110,21 +135,25 @@ def fetch() -> dict:
     raw_items: dict = {}
     raw_uniques: dict = {}
     unique_names: dict = {}
+    by_name: dict = {}
+    types: dict = {}
     state: dict = {}
     for t in EXCHANGE_TYPES:
         time.sleep(PAUSE)
         data = get("exchange/current/overview", {"league": league_id, "type": t})
         if isinstance(data, dict):
-            read_exchange(data, raw_items, state)
+            read_exchange(data, raw_items, state, types, t)
     for t in UNIQUE_TYPES:
         time.sleep(PAUSE)
         data = get("stash/current/item/overview", {"league": league_id, "type": t})
         if isinstance(data, dict):
-            read_uniques(data, raw_uniques, unique_names)
+            read_uniques(data, raw_uniques, unique_names, by_name, types, t)
     divine = raw_items.get(DIVINE, 0.0)
     if divine <= 0.0:
         raise RuntimeError("prix de la Divine Orb introuvable")
-    if len(raw_items) < MIN_ITEMS:
+    # Nouvelle ligue : on la suit tout de suite, même avec très peu de prix.
+    needed = min(MIN_ITEMS, max(1, previous_count // 2)) if league_name == previous_league else 1
+    if len(raw_items) < needed:
         raise RuntimeError(f"réponse incomplète : {len(raw_items)} objets seulement")
     return {
         "format": FORMAT,
@@ -133,31 +162,108 @@ def fetch() -> dict:
         "items": {k: v / divine for k, v in sorted(raw_items.items())},
         "uniques": {k: v / divine for k, v in sorted(raw_uniques.items())},
         "unique_names": {k: unique_names[k] for k in sorted(unique_names)},
+        "unique_prices": {k: v / divine for k, v in sorted(by_name.items())},
+        "types": {k: types[k] for k in sorted(types)},
     }
 
 
 def same_prices(a: dict, b: dict) -> bool:
     """Vrai si deux jeux de prix sont identiques (la date de récupération n'est pas comparée)."""
-    keys = ("format", "league", "items", "uniques", "unique_names")
+    keys = ("format", "league", "items", "uniques", "unique_names", "unique_prices", "types")
     return all(a.get(k) == b.get(k) for k in keys)
+
+
+def read_json(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path: str, data) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def rounded(v: float) -> float:
+    """Valeur arrondie à DIGITS chiffres significatifs."""
+    return float(f"{v:.{DIGITS}g}") if v > 0 else 0.0
+
+
+# PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
+def add_point(history, data: dict, when: int, replace_same: int, keep: int):
+    """Ajoute à l'historique le point des prix « data » au temps « when ».
+    replace_same : un point existant dans la même tranche (jour ou heure) est remplacé (0 = jamais, le point
+    existant est gardé). keep : âge maximal des points gardés en secondes (0 = tous)."""
+    if not isinstance(history, dict) or history.get("league") != data["league"] \
+            or int(history.get("format", 0)) != HISTORY_FORMAT:
+        history = {"format": HISTORY_FORMAT, "league": data["league"], "times": [], "items": {}, "uniques": {}}
+    times: list = history["times"]
+    slot = when - when % replace_same if replace_same else when
+    if times and replace_same and times[-1] - times[-1] % replace_same == slot:
+        index = len(times) - 1
+        times[index] = slot
+    else:
+        times.append(slot)
+        index = len(times) - 1
+    for section, values in (("items", data["items"]), ("uniques", data["unique_prices"])):
+        series: dict = history[section]
+        for name, v in values.items():
+            row = series.setdefault(name, [])
+            row.extend([None] * (len(times) - len(row)))
+            row[index] = rounded(v)
+        for row in series.values():
+            row.extend([None] * (len(times) - len(row)))
+    if keep:
+        cut = 0
+        while cut < len(times) and times[cut] <= when - keep:
+            cut += 1
+        if cut:
+            del times[:cut]
+            for section in ("items", "uniques"):
+                for name in list(history[section]):
+                    row = history[section][name][cut:]
+                    if any(v is not None for v in row):
+                        history[section][name] = row
+                    else:
+                        del history[section][name]
+    return history
+
+
+def update_history(folder: str, data: dict) -> None:
+    """Point du jour (s'il n'existe pas encore) et point de l'heure (remplacé dans la même heure)."""
+    now = int(data["fetched"])
+    daily_path = os.path.join(folder, HISTORY_DAILY)
+    daily = read_json(daily_path)
+    day = now - now % DAY
+    fresh = not isinstance(daily, dict) or daily.get("league") != data["league"] \
+        or int(daily.get("format", 0)) != HISTORY_FORMAT
+    if fresh or not daily.get("times") or daily["times"][-1] < day:
+        write_json(daily_path, add_point(daily, data, day, 0, 0))
+        print(f"Historique quotidien : point du {time.strftime('%Y-%m-%d', time.gmtime(day))} ajouté.")
+    hourly_path = os.path.join(folder, HISTORY_HOURLY)
+    hourly = add_point(read_json(hourly_path), data, now, HOUR, DAY)
+    write_json(hourly_path, hourly)
 
 
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else "prices.json"
+    previous = read_json(path)
+    previous_league = str(previous.get("league", "")) if isinstance(previous, dict) else ""
+    previous_count = len(previous.get("items", {})) if isinstance(previous, dict) else 0
     try:
-        data = fetch()
-    except Exception as e:  # noqa: BLE001 — tout échec laisse le dernier fichier publié en place
+        data = fetch(previous_league, previous_count)
+    except Exception as e:  # noqa: BLE001 — tout échec laisse les derniers fichiers publiés en place
         print(f"Échec de la récupération des prix : {e}", file=sys.stderr)
         return 1
-    try:
-        with open(path, encoding="utf-8") as f:
-            if same_prices(json.load(f), data):
-                print("Prix inchangés : fichier non modifié.")
-                return 0
-    except (OSError, ValueError):
-        pass
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    if previous_league and data["league"] != previous_league:
+        print(f"Nouvelle ligue : {data['league']} (historique remis à zéro).")
+    update_history(os.path.dirname(os.path.abspath(path)), data)
+    if isinstance(previous, dict) and same_prices(previous, data):
+        print("Prix inchangés : prices.json non modifié.")
+        return 0
+    write_json(path, data)
     print(f"Prix enregistrés : {len(data['items'])} objets, {len(data['uniques'])} bases d'uniques ({data['league']}).")
     return 0
 
