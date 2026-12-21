@@ -113,8 +113,10 @@ def convert(base: dict, classes: dict, version: str) -> dict:
             continue
         # « Uncut Skill Gem (Level 3) » s'appelle « Uncut Skill Gem » dans un filtre (niveau via GemLevel) ;
         # les autres noms avec « (Level N) » sont gardés tels quels (ils existent ainsi dans le jeu).
-        if name.startswith("Uncut "):
-            name = UNCUT_LEVEL.sub("", name)
+      
+        # if name.startswith("Uncut "):
+            # name = UNCUT_LEVEL.sub("", name)
+      
         rs = str(v.get("release_state") or "")
         ic = str(v.get("item_class", ""))
         cinfo = classes.get(ic, {})
