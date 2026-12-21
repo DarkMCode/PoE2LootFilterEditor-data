@@ -189,10 +189,14 @@ def main() -> int:
         remote = m.group(1)
         current = read_json(VERSION_PATH) or {}
         old_db = read_json(ITEMS_PATH)
-        if (int(current.get("format", 0)) >= FORMAT and isinstance(old_db, dict)
-                and not newer(remote, version_of(str(current.get("version", ""))))):
-            print(f"Base déjà à jour (RePoE {remote}).")
-            return 0
+        #if (int(current.get("format", 0)) >= FORMAT and isinstance(old_db, dict)
+        #        and not newer(remote, version_of(str(current.get("version", ""))))):
+        #    print(f"Base déjà à jour (RePoE {remote}).")
+        #    return 0
+
+        # Toujours reconstruire la base, même si RePoE n'a pas changé.
+        print(f"Reconstruction forcée de la base (RePoE {remote}).")
+      
         classes = json.loads(download(SITE + "item_classes.min.json"))
         base = json.loads(download(SITE + "base_items.min.json"))
         if not isinstance(base, dict) or not isinstance(classes, dict):
