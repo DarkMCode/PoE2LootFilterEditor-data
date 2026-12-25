@@ -55,7 +55,6 @@ GROUPS = [
 # Stats de base gardées pour chaque objet.
 STATS = ["armour", "evasion", "energy_shield", "block", "stack_size", "physical_damage_min",
          "physical_damage_max", "attack_time", "critical_strike_chance", "range"]
-UNCUT_LEVEL = re.compile(r" \(Level \d+\)$")
 VERSION_RE = re.compile(r"version\s+([0-9]+(?:\.[0-9]+)+)")
 
 
@@ -111,12 +110,8 @@ def convert(base: dict, classes: dict, version: str) -> dict:
         name = str(v.get("name") or "")
         if not name or "DNT" in name or "UNUSED" in name or "{0}" in name:
             continue
-        # « Uncut Skill Gem (Level 3) » s'appelle « Uncut Skill Gem » dans un filtre (niveau via GemLevel) ;
-        # les autres noms avec « (Level N) » sont gardés tels quels (ils existent ainsi dans le jeu).
-      
-        # if name.startswith("Uncut "):
-            # name = UNCUT_LEVEL.sub("", name)
-      
+        # Les noms sont gardés tels quels : « Uncut Skill Gem (Level 3) » est le nom complet du jeu (le niveau en
+        # fait partie), utilisable avec BaseType ==.
         rs = str(v.get("release_state") or "")
         ic = str(v.get("item_class", ""))
         cinfo = classes.get(ic, {})
@@ -192,7 +187,7 @@ def main() -> int:
         if (int(current.get("format", 0)) >= FORMAT and isinstance(old_db, dict)
                 and not newer(remote, version_of(str(current.get("version", ""))))):
             print(f"Base déjà à jour (RePoE {remote}).")
-            return 0      
+            return 0
         classes = json.loads(download(SITE + "item_classes.min.json"))
         base = json.loads(download(SITE + "base_items.min.json"))
         if not isinstance(base, dict) or not isinstance(classes, dict):
