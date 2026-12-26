@@ -15,7 +15,8 @@ dépôt : il n'interroge jamais poe.ninja ni RePoE directement.
 - `scripts/fetch_prices.py` : récupération des prix et tenue de l'historique.
 - `scripts/build_items.py` : conversion de RePoE et détection des objets renommés.
 - `.github/workflows/update-prices.yml` : tâche GitHub des prix, toutes les heures. poe.ninja ne reçoit qu'une
-  série de requêtes par heure, quel que soit le nombre d'utilisateurs.
+  série de requêtes par heure, quel que soit le nombre d'utilisateurs. Relance de secours toutes les 3 heures si
+  la chaîne horaire s'arrête.
 - `.github/workflows/update-items.yml` : tâche GitHub de la base d'objets, toutes les heures. RePoE n'est
   téléchargé que lorsque sa version change.
 
