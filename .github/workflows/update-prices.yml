@@ -5,14 +5,20 @@ name: Update poe.ninja prices
 # history_24h.json : un point par heure sur 24 heures), publiés seulement s'ils ont changé.
 # Lus par PoE2LootFilterEditor.
 #
-# Toujours un seul lancement à la fois, qui se relance lui-même toutes les heures :
+# Toujours une seule chaîne de lancements, qui se relance elle-même toutes les heures :
+# - « prise » annule le lancement qui attendait ; si un autre lancement est en train de récupérer les prix,
+#   celui-ci s'annule lui-même (jamais deux chaînes en même temps) ;
 # - « prix » récupère les prix et publie ce qui a changé ;
-# - « suivant » attend jusqu'à 1 heure après le début du lancement, puis crée le lancement suivant ;
-# - un nouveau lancement (manuel) annule celui qui attendait ; celui qui travaille n'est jamais coupé.
-# Pour démarrer (ou redémarrer après une annulation) : onglet Actions → « Update poe.ninja prices » →
+# - « suivant » attend jusqu'à 1 heure après le début du lancement (55 minutes au plus, bien sous sa limite de
+#   90 minutes), puis crée le lancement suivant.
+# Relance de secours toutes les 3 heures (schedule) : si la chaîne s'est arrêtée pour une raison quelconque
+# (panne de GitHub, tâche coupée…), elle repart toute seule ; si elle tourne, la relance prend simplement la
+# place du lancement qui attendait. Lancement manuel possible : onglet Actions → « Update poe.ninja prices » →
 # Run workflow.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "23 */3 * * *"
 
 permissions:
   contents: write
@@ -23,16 +29,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Annulation des lancements qui attendaient
+      - name: Une seule chaîne de lancements
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           for id in $(gh run list --workflow update-prices.yml --limit 30 --json databaseId,status \
               --jq ".[] | select(.databaseId != ${{ github.run_id }}) | select(.status != \"completed\") | .databaseId"); do
-            travail=$(gh run view "$id" --json jobs --jq '[.jobs[] | select(.name == "prix" and .status == "in_progress")] | length')
-            # Celui qui travaille n'est jamais coupé.
-            if [ "$travail" -eq 0 ]; then gh run cancel "$id" || true; fi
+            travail=$(gh run view "$id" --json jobs --jq '[.jobs[] | select(.name == "prix" and .status != "completed")] | length')
+            if [ "$travail" -eq 0 ]; then
+              # Lancement qui attendait : celui-ci prend sa place.
+              gh run cancel "$id" || true
+            else
+              # Un autre lancement récupère les prix et relancera la chaîne : celui-ci s'arrête.
+              echo "Un autre lancement est en cours : celui-ci s'annule."
+              gh run cancel ${{ github.run_id }}
+              sleep 60
+              exit 0
+            fi
           done
 
   prix:
@@ -72,7 +86,7 @@ jobs:
     # l'arrête.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 90
     steps:
       - name: Lancement suivant (1 h après le début de celui-ci)
         env:
@@ -81,7 +95,9 @@ jobs:
         run: |
           debut=$(gh run view ${{ github.run_id }} --json startedAt --jq '.startedAt | fromdate')
           attente=$(( debut + 3600 - $(date +%s) ))
+          # Jamais plus de 55 minutes d'attente : la tâche reste toujours bien sous sa limite de 90 minutes.
+          if [ "$attente" -gt 3300 ]; then attente=3300; fi
           if [ "$attente" -gt 0 ]; then sleep "$attente"; fi
-          gh workflow run update-prices.yml --ref "${{ github.ref_name }}"
+          gh workflow run update-prices.yml --ref "${{ github.event.repository.default_branch }}"
 
 # PoE2LootFilterEditor — © DarkMCode — www.darkmcode.com
